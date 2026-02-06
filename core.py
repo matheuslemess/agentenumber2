@@ -1,184 +1,219 @@
+"""
+Logica principal do Assistente de Comentarios.
+Usa o conhecimento do Gemini sobre a Biblia diretamente (sem PDF).
+"""
 import os
-import yaml
-from datetime import datetime
-from crewai import Agent, Task, Crew, Process, LLM
-from pypdf import PdfReader
+import re
+import time
+from pathlib import Path
+from typing import List, Optional, Tuple
 from dotenv import load_dotenv
-from models import TaskOutput, CommitOutput
 
+# LLM
+import google.generativeai as genai
+
+# Models
+from models import (
+    EstiloComentario,
+    ComentarioGerado,
+    RespostaAgente
+)
+
+# Carregar variaveis de ambiente
 load_dotenv()
 
-# Diretório para histórico
-HISTORY_DIR = "history"
+# Configurar Gemini
+GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
+if GOOGLE_API_KEY:
+    genai.configure(api_key=GOOGLE_API_KEY)
 
-# Configuração da Knowledge Base
-PDF_PATH = os.path.join("knowledge", "Documento de padronização de Branches, Commits e Pull Requests.pdf")
+# Modelos Gemini com quota gratuita (2.5 series)
+GEMINI_MODELS = [
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite", 
+    "gemini-2.5-pro",
+]
 
-def read_pdf_content():
-    """Lê o conteúdo textual do PDF de padrões."""
-    if not os.path.exists(PDF_PATH):
-        return "Arquivo de padrões não encontrado."
+# Semanas disponiveis na apostila de Janeiro-Fevereiro 2026
+SEMANAS_DISPONIVEIS = [
+    {"id": "1", "nome": "6-12 de Janeiro", "leitura": "Isaias 24-27", "livro": "Isaias", "cap_inicio": 24, "cap_fim": 27},
+    {"id": "2", "nome": "13-19 de Janeiro", "leitura": "Isaias 28-29", "livro": "Isaias", "cap_inicio": 28, "cap_fim": 29},
+    {"id": "3", "nome": "20-26 de Janeiro", "leitura": "Isaias 30-32", "livro": "Isaias", "cap_inicio": 30, "cap_fim": 32},
+    {"id": "4", "nome": "27 de Jan - 2 de Fev", "leitura": "Isaias 33-36", "livro": "Isaias", "cap_inicio": 33, "cap_fim": 36},
+    {"id": "5", "nome": "3-9 de Fevereiro", "leitura": "Isaias 37-39", "livro": "Isaias", "cap_inicio": 37, "cap_fim": 39},
+    {"id": "6", "nome": "10-16 de Fevereiro", "leitura": "Isaias 40-42", "livro": "Isaias", "cap_inicio": 40, "cap_fim": 42},
+    {"id": "7", "nome": "17-23 de Fevereiro", "leitura": "Isaias 43-45", "livro": "Isaias", "cap_inicio": 43, "cap_fim": 45},
+    {"id": "8", "nome": "24 de Fev - 2 de Mar", "leitura": "Isaias 46-49", "livro": "Isaias", "cap_inicio": 46, "cap_fim": 49},
+]
+
+
+def get_gemini_model(model_index: int = 0) -> Tuple[Optional[genai.GenerativeModel], str]:
+    """Retorna um modelo Gemini configurado."""
+    if model_index >= len(GEMINI_MODELS):
+        model_index = 0
     
+    model_name = GEMINI_MODELS[model_index]
     try:
-        reader = PdfReader(PDF_PATH)
-        text = ""
-        for page in reader.pages:
-            text += page.extract_text() + "\n"
-        return text
+        model = genai.GenerativeModel(model_name)
+        return model, model_name
     except Exception as e:
-        return f"Erro ao ler PDF: {str(e)}"
+        print(f"Erro ao criar modelo {model_name}: {e}")
+        return get_gemini_model(model_index + 1)
 
-# Carrega conteúdo do PDF em memória na inicialização (Cache simples)
-KNOWLEDGE_CONTENT = read_pdf_content()
 
-def save_to_history(content: str, prefix: str = "output"):
-    """Salva o conteúdo em um arquivo Markdown na pasta history."""
-    os.makedirs(HISTORY_DIR, exist_ok=True)
+def gerar_comentarios(
+    semana: dict,
+    model_index: int = 0,
+    max_retries: int = 5
+) -> RespostaAgente:
+    """
+    Gera MULTIPLOS comentarios baseados na leitura da semana.
+    Usa o conhecimento do Gemini sobre a Biblia diretamente.
+    """
+    model, model_name = get_gemini_model(model_index)
     
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"{prefix}_{timestamp}.md"
-    filepath = os.path.join(HISTORY_DIR, filename)
+    if model is None:
+        return RespostaAgente(sucesso=False, erro="Nenhum modelo disponivel")
     
-    with open(filepath, 'w', encoding='utf-8') as f:
-        f.write(content)
+    livro = semana.get("livro", "Isaias")
+    cap_inicio = semana.get("cap_inicio", 1)
+    cap_fim = semana.get("cap_fim", 1)
     
-    return filepath
+    # Listar cada capitulo
+    capitulos = ", ".join([f"{livro} {c}" for c in range(cap_inicio, cap_fim + 1)])
+    
+    prompt = f"""Voce e um estudante experiente da Biblia preparando comentarios para a secao "Joias Espirituais" da reuniao do meio de semana das Testemunhas de Jeova.
 
-def get_history_list() -> list:
-    """Retorna lista de arquivos no histórico, ordenados por data (mais recente primeiro)."""
-    if not os.path.exists(HISTORY_DIR):
-        return []
-    
-    files = [f for f in os.listdir(HISTORY_DIR) if f.endswith('.md')]
-    # Ordenar por data de modificação (reverse=True para mais recente primeiro)
-    files.sort(key=lambda x: os.path.getmtime(os.path.join(HISTORY_DIR, x)), reverse=True)
-    return files
+SEMANA: {semana['nome']}
+LEITURA DA BIBLIA: {semana['leitura']}
+CAPITULOS: {capitulos}
 
-def read_history_item(filename: str) -> str:
-    """Lê o conteúdo de um item do histórico."""
-    filepath = os.path.join(HISTORY_DIR, filename)
-    if not os.path.exists(filepath):
-        return "# Erro: Arquivo não encontrado."
-    
-    with open(filepath, 'r', encoding='utf-8') as f:
-        return f.read()
+VOCE DEVE LER E ANALISAR OS SEGUINTES CAPITULOS:
+- {livro} capitulo {cap_inicio}
+- {livro} capitulo {cap_inicio + 1 if cap_fim > cap_inicio else cap_inicio}
+- {livro} capitulo {cap_fim}
 
-def update_knowledge_base(uploaded_file) -> str:
-    """Atualiza o arquivo PDF da base de conhecimento, criando backup do anterior."""
-    # Garante que o diretório knowledge existe
-    knowledge_dir = os.path.dirname(PDF_PATH)
-    os.makedirs(knowledge_dir, exist_ok=True)
-    
-    msg = ""
-    
-    # 1. Faz backup se já existir arquivo
-    if os.path.exists(PDF_PATH):
+TAREFA: Baseado ESPECIFICAMENTE nos capitulos {cap_inicio} a {cap_fim} de {livro}, gere comentarios com aplicacoes PESSOAIS.
+
+Para CADA CAPITULO ({cap_inicio}, {cap_inicio + 1 if cap_fim > cap_inicio else ''}, {cap_fim}), gere pelo menos 2-3 comentarios diferentes.
+Total esperado: 6 a 10 comentarios.
+
+FORMATO OBRIGATORIO:
+
+---COMENTARIO 1: [TIPO]---
+[Comentario de 2-3 frases em PRIMEIRA PESSOA]
+Texto: {livro} [capitulo]:[versiculo]
+
+TIPOS (use variedade):
+- VIDA PESSOAL
+- FAMILIA  
+- MINISTERIO
+- TRABALHO
+- FE
+- DESAFIOS
+
+REGRAS IMPORTANTES:
+1. CADA comentario deve citar um versiculo ESPECIFICO de {livro} {cap_inicio}-{cap_fim}
+2. NAO use versiculos de outros livros (como Genesis, Salmos, etc)
+3. SEMPRE primeira pessoa: "Eu aprendo...", "Isso me ajuda...", "Na minha vida..."
+4. Seja ESPECIFICO sobre o que o versiculo ensina
+5. Mencione personagens ou eventos dos capitulos (ex: Ezequias em Isaias 38)
+
+EXEMPLOS DE CAPITULOS PARA USAR:
+- Isaias 37: Ezequias confia em Jeova contra Senaqueribe
+- Isaias 38: Ezequias fica doente e ora, Jeova adiciona 15 anos
+- Isaias 39: Visita dos mensageiros de Babilonia
+
+Gere os comentarios (minimo 6, maximo 10):"""
+
+    for attempt in range(max_retries):
         try:
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            backup_name = f"backup_{timestamp}.pdf"
-            backup_path = os.path.join(knowledge_dir, backup_name)
+            print(f"Gerando comentarios para {semana['leitura']}...")
+            response = model.generate_content(prompt)
             
-            # Renomeia (move) o arquivo atual para backup
-            # Usando shutil.copy para garantir, depois sobrescrevemos
-            import shutil
-            shutil.copy2(PDF_PATH, backup_path)
-            msg += f"Backup criado: {backup_name}. "
+            # Parsear todos os comentarios
+            texto_completo = response.text
+            comentarios = []
+            
+            # Buscar todos os comentarios com regex
+            matches = re.findall(
+                r'---COMENTARIO \d+:\s*([^-]+)---\s*(.*?)(?=---COMENTARIO|$)',
+                texto_completo,
+                re.DOTALL | re.IGNORECASE
+            )
+            
+            for tipo, texto in matches:
+                tipo = tipo.strip().upper()
+                texto = texto.strip()
+                
+                if texto:
+                    # Mapear tipo para categoria
+                    categoria = "geral"
+                    if "VIDA" in tipo:
+                        categoria = "vida_pessoal"
+                    elif "FAMIL" in tipo:
+                        categoria = "familia"
+                    elif "MINIST" in tipo:
+                        categoria = "ministerio"
+                    elif "TRABALHO" in tipo:
+                        categoria = "trabalho"
+                    elif "FE" in tipo or "FÉ" in tipo:
+                        categoria = "fe"
+                    elif "DESAFIO" in tipo:
+                        categoria = "desafios"
+                    
+                    comentarios.append(ComentarioGerado(
+                        comentario=texto,
+                        textos_biblicos=[],
+                        aplicacao_pratica=categoria,
+                        estilo_usado=EstiloComentario.COM_APLICACAO
+                    ))
+            
+            # Se nao conseguiu parsear, retorna o texto completo
+            if not comentarios:
+                comentarios.append(ComentarioGerado(
+                    comentario=texto_completo,
+                    textos_biblicos=[],
+                    estilo_usado=EstiloComentario.COM_APLICACAO
+                ))
+            
+            print(f"  [OK] {len(comentarios)} comentarios gerados sobre {semana['leitura']}")
+            
+            return RespostaAgente(
+                sucesso=True,
+                comentarios=comentarios,
+                modelo_usado=model_name
+            )
+            
         except Exception as e:
-            return f"Erro ao criar backup: {str(e)}"
+            error_str = str(e)
+            
+            if "429" in error_str or "RESOURCE_EXHAUSTED" in error_str:
+                wait_match = re.search(r'retry after (\d+)', error_str.lower())
+                wait_time = int(wait_match.group(1)) if wait_match else 30
+                
+                print(f"Quota excedida para {model_name}. Aguardando {wait_time}s...")
+                time.sleep(wait_time)
+                
+                next_model = (model_index + 1) % len(GEMINI_MODELS)
+                print(f"Tentando modelo {GEMINI_MODELS[next_model]}...")
+                return gerar_comentarios(semana, next_model, max_retries)
+            
+            print(f"Tentativa {attempt + 1}/{max_retries} falhou: {e}")
+            if attempt < max_retries - 1:
+                time.sleep(2 ** attempt)
     
-    # 2. Salva o novo arquivo
-    try:
-        with open(PDF_PATH, "wb") as f:
-            f.write(uploaded_file.getbuffer())
-    except Exception as e:
-        return f"Erro ao salvar novo arquivo: {str(e)}"
-    
-    # 3. Recarrega o conteúdo na memória
-    global KNOWLEDGE_CONTENT
-    KNOWLEDGE_CONTENT = read_pdf_content()
-    
-    return msg + "Base de conhecimento atualizada com sucesso!"
+    return RespostaAgente(sucesso=False, erro="Erro ao gerar comentarios. Tente novamente.")
 
-def load_yaml(file_path: str) -> dict:
-    """Carrega configurações de um arquivo YAML."""
-    with open(file_path, 'r', encoding='utf-8') as file:
-        return yaml.safe_load(file)
 
-def get_config_data():
-    """Carrega todas as configurações necessárias."""
-    return {
-        'agents': load_yaml('config/agents.yaml'),
-        'tasks': load_yaml('config/tasks.yaml')
-    }
+def get_semanas():
+    """Retorna lista de semanas disponiveis."""
+    return SEMANAS_DISPONIVEIS
 
-def create_llm():
-    """Cria e retorna a instância do LLM configurada."""
-    return LLM(
-        model="gemini-2.5-flash",
-        api_key=os.getenv("GOOGLE_API_KEY"),
-        base_url="https://generativelanguage.googleapis.com/v1",
-    )
 
-def create_task_translator_crew(config, llm):
-    """Cria a crew do Tradutor Técnico."""
-    agent = Agent(
-        role=config['agents']['task_architect']['role'].strip(),
-        goal=config['agents']['task_architect']['goal'].strip(),
-        backstory=config['agents']['task_architect']['backstory'].strip(),
-        verbose=False,
-        llm=llm
-    )
-    task = Task(
-        description=config['tasks']['formulate_task']['description'].strip(),
-        expected_output=config['tasks']['formulate_task']['expected_output'].strip(),
-        output_pydantic=TaskOutput,
-        agent=agent
-    )
-    return Crew(agents=[agent], tasks=[task], process=Process.sequential, verbose=False)
-
-def create_commit_generator_crew(config, llm):
-    """Cria a crew do Gerador de Commits."""
-    
-    # Injetar conteúdo do PDF no backstory do agente
-    base_backstory = config['agents']['commit_generator']['backstory'].strip()
-    enhanced_backstory = f"{base_backstory}\n\n=== CONTEÚDO OFICIAL DA BASE DE CONHECIMENTO (PDF) ===\n{KNOWLEDGE_CONTENT}\n=================================================="
-    
-    agent = Agent(
-        role=config['agents']['commit_generator']['role'].strip(),
-        goal=config['agents']['commit_generator']['goal'].strip(),
-        backstory=enhanced_backstory,
-        verbose=False,
-        llm=llm
-    )
-    task = Task(
-        description=config['tasks']['generate_commit']['description'].strip(),
-        expected_output=config['tasks']['generate_commit']['expected_output'].strip(),
-        output_pydantic=CommitOutput,
-        agent=agent
-    )
-    return Crew(agents=[agent], tasks=[task], process=Process.sequential, verbose=False)
-
-def create_reviewer_crew(config, llm, output_model):
-    """Cria a crew do Revisor (QA)."""
-    
-    # Injetar conteúdo do PDF no backstory
-    base_backstory = config['agents']['reviewer_agent']['backstory'].strip()
-    enhanced_backstory = f"{base_backstory}\n\n=== REGRAS OFICIAIS ===\n{KNOWLEDGE_CONTENT}\n======================="
-    
-    agent = Agent(
-        role=config['agents']['reviewer_agent']['role'].strip(),
-        goal=config['agents']['reviewer_agent']['goal'].strip(),
-        backstory=enhanced_backstory,
-        verbose=False,
-        llm=llm
-    )
-    
-    task_def = config['tasks']['review_content']
-    task = Task(
-        description=task_def['description'].strip(),
-        expected_output=task_def['expected_output'].strip(),
-        output_pydantic=output_model,
-        agent=agent
-    )
-    
-    return Crew(agents=[agent], tasks=[task], process=Process.sequential, verbose=False)
+if __name__ == "__main__":
+    semana = SEMANAS_DISPONIVEIS[4]  # Isaias 37-39
+    resultado = gerar_comentarios(semana)
+    print(f"Gerados: {len(resultado.comentarios)} comentarios")
+    for c in resultado.comentarios:
+        print(f"\n[{c.aplicacao_pratica}]\n{c.comentario[:200]}...")

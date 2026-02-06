@@ -1,6 +1,7 @@
 crewai
 python-dotenv
-langchain-google-genai
+google-generativeai
 pyyaml
 streamlit
 pypdf
+pydantic

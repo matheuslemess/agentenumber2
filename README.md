@@ -1,85 +1,69 @@
-# 🤖 Assistente de Desenvolvimento COTIN
+# 💎 Joias Espirituais - Gerador de Comentários
 
-Bem-vindo ao **Assistente de Desenvolvimento COTIN**, uma ferramenta inteligente projetada para padronizar e agilizar o fluxo de trabalho de desenvolvimento. Este projeto utiliza agentes de IA (CrewAI + Gemini) para transformar anotações informais em documentação formal e commits padronizados.
+Gerador automático de comentários pessoais para as reuniões das Testemunhas de Jeová.
 
-## 🚀 Funcionalidades
+## ✨ Funcionalidades
 
-- **Tradutor Técnico**: Converte anotações rápidas e informais em descrições de tarefas formais e bem estruturadas (padrão Pydantic).
-- **Gerador de Commits**: Cria mensagens de commit semânticas e descrições de Pull Requests baseadas no padrão Conventional Commits e nas regras da sua base de conhecimento.
-- **Pipeline Completo**: Executa o fluxo de ponta a ponta: Anotação -> Task Formal -> Commit & PR.
-- **Interface Web (Streamlit)**: Uma UI moderna e amigável para interagir com os agentes.
-- **CLI (Command Line Interface)**: Modo terminal para execução rápida.
+- 📖 **Reunião do Meio de Semana** - Gera comentários para "Joias Espirituais"
+- 🎯 **Múltiplas Aplicações** - Vida pessoal, família, ministério, trabalho, fé
+- 💾 **Memória** - Salva histórico de comentários gerados
+- 🤖 **Gemini AI** - Usa modelos Gemini 2.5 para geração
 
-## 🛠️ Instalação
+## 🚀 Instalação
 
-Certifique-se de ter o Python 3.10+ instalado.
+```bash
+# Clone o repositório
+git clone https://github.com/seu-usuario/joias-espirituais.git
+cd joias-espirituais
 
-1.  **Clone o repositório** (se aplicável) ou navegue até a pasta do projeto.
+# Crie ambiente virtual
+python -m venv .venv
+.venv\Scripts\activate  # Windows
+source .venv/bin/activate  # Linux/Mac
 
-2.  **Crie e ative um ambiente virtual**:
-
-    ```bash
-    python -m venv .venv
-    # Windows
-    .venv\Scripts\activate
-    # Linux/Mac
-    source .venv/bin/activate
-    ```
-
-3.  **Instale as dependências**:
-    ```bash
-    pip install -r requirements.txt
-    ```
+# Instale dependências
+pip install -r requirements.txt
+```
 
 ## ⚙️ Configuração
 
-1.  Crie um arquivo `.env` na raiz do projeto (baseado no exemplo abaixo ou solicite a chave API).
-2.  Adicione sua chave da API do Google Gemini:
+1. Crie um arquivo `.env` na raiz:
 
-    ```env
-    GOOGLE_API_KEY=sua_chave_aqui
-    ```
+```env
+GOOGLE_API_KEY=sua_chave_aqui
+```
 
-## 📖 Como Usar
+2. Baixe os PDFs necessários e coloque em `knowledge/`:
+   - `mwb_T_YYYYMM.pdf` - Apostila "Nossa Vida e Ministério"
+   - `nwt_T.pdf` - Bíblia (opcional)
 
-### 🖥️ Interface Web (Recomendado)
-
-Para uma experiência visual completa com histórico e feedback em tempo real:
+## 📱 Uso
 
 ```bash
 streamlit run app.py
 ```
 
-O navegador abrirá automaticamente em `http://localhost:8501`.
+Acesse: http://localhost:8504
 
-### 💻 Linha de Comando (CLI)
+## 📁 Estrutura
 
-Para interagir via terminal:
-
-```bash
-python main.py
+```
+├── app.py          # Interface Streamlit
+├── core.py         # Lógica de geração (Gemini)
+├── memoria.py      # Sistema de memória/histórico
+├── models.py       # Modelos Pydantic
+├── knowledge/      # PDFs (não versionados)
+├── config/         # Configurações YAML
+└── requirements.txt
 ```
 
-Siga as instruções do menu interativo.
+## 🛠️ Tecnologias
 
-### ✅ Rodando Testes
-
-Para verificar se tudo está funcionando corretamente:
-
-```bash
-python tests/test_integration.py
-```
-
-## 📂 Estrutura do Projeto
-
-- `core.py`: Lógica principal e configuração dos agentes CrewAI.
-- `models.py`: Definições dos modelos de dados (Pydantic) para saídas estruturadas.
-- `app.py`: Interface Web construída com Streamlit.
-- `main.py`: Ponto de entrada para a CLI.
-- `config/`: Arquivos YAML de configuração dos agentes e tasks.
-- `knowledge/`: Base de conhecimento (PDFs) para os agentes.
-- `history/`: Logs de tasks e commits gerados (Markdown).
+- Python 3.12+
+- Streamlit
+- Google Gemini AI
+- Pydantic
 
 ## 📄 Licença
 
-Este projeto é de uso interno para padronização de desenvolvimento.
+MIT
